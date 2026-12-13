@@ -199,7 +199,6 @@ function Entry({
             label: tr.deleteItem,
             icon: <Trash2 />,
             danger: true,
-            disabled: total <= 1 && !filtered,
             run: () => confirm(c),
           },
         ]);
@@ -237,7 +236,7 @@ function Entry({
       </button>
       <div className="entryActions">
         {!embedded && (
-          <Icon label={tr.deleteChapter} disabled={total <= 1 && !filtered} onClick={() => confirm(c)}>
+          <Icon label={tr.deleteChapter} onClick={() => confirm(c)}>
             <Trash2 />
           </Icon>
         )}
@@ -327,16 +326,19 @@ export function ChapterList({
           add={add}
           query={query.trim()}
         />
-        {!list.length && (
-          <div className="empty">
-            <p>{filtered ? tr.noMatchingChapters : tr.noChapters}</p>
-            {filtered && (
-              <button className="outline" onClick={() => search("")}>
-                {tr.clearFilter}
-              </button>
-            )}
-          </div>
-        )}
+        {!list.length &&
+          (embedded ? (
+            <div className="treeEmpty">{tr.emptyProjectSide}</div>
+          ) : (
+            <div className="empty">
+              <p>{filtered ? tr.noMatchingChapters : tr.noChapters}</p>
+              {filtered && (
+                <button className="outline" onClick={() => search("")}>
+                  {tr.clearFilter}
+                </button>
+              )}
+            </div>
+          ))}
       </div>
       {!embedded && (
         <button
@@ -354,31 +356,23 @@ export function ChapterList({
       {remove && (
         <Modal title={tr.deleteChapterTitle} close={() => confirm(undefined)}>
           <p className="confirmLine">
-            {chapters.length > 1 ? (
-              <>
-                {tr.deleteChapterBefore}
-                <span className="nameChip">{chapterLabel(remove, lang)}</span>
-                {tr.deleteChapterAfter}
-              </>
-            ) : (
-              tr.keepOneChapter
-            )}
+            {tr.deleteChapterBefore}
+            <span className="nameChip">{chapterLabel(remove, lang)}</span>
+            {tr.deleteChapterAfter}
           </p>
           <footer>
             <button data-initial onClick={() => confirm(undefined)}>
               {tr.cancel}
             </button>
-            {chapters.length > 1 && (
-              <button
-                className="danger"
-                onClick={() => {
-                  cut(remove.id);
-                  confirm(undefined);
-                }}
-              >
-                {tr.deleteChapter}
-              </button>
-            )}
+            <button
+              className="danger"
+              onClick={() => {
+                cut(remove.id);
+                confirm(undefined);
+              }}
+            >
+              {tr.deleteChapter}
+            </button>
           </footer>
         </Modal>
       )}

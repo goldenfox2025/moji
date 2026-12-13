@@ -148,10 +148,12 @@ export const useStudio = create<State>((set, get) => {
   }
   async function start(file: ProjectFile) {
     const active =
-      file.chapters.find((c) => c.id === file.lastEditingPosition?.chapterId)?.id ?? file.chapters[0].id;
+      file.chapters.find((c) => c.id === file.lastEditingPosition?.chapterId)?.id ??
+      file.chapters[0]?.id ??
+      "";
     const path = await disk.projectPath(file.project.id);
     cursors = new Map(file.chapters.map((c) => [c.id, c.cursor ?? 1]));
-    if (file.lastEditingPosition?.chapterId === active)
+    if (active && file.lastEditingPosition?.chapterId === active)
       cursors.set(active, file.lastEditingPosition.cursorPosition);
     baseline = get().library.projects.some((p) => p.id === file.project.id) ? file : null;
     lastBackup = 0;
@@ -173,7 +175,9 @@ export const useStudio = create<State>((set, get) => {
         const cursor = cursors.get(c.id) ?? 1;
         return (c.cursor ?? 1) === cursor ? c : { ...c, cursor };
       }),
-      lastEditingPosition: { chapterId: active, cursorPosition: cursors.get(active) ?? 1 },
+      lastEditingPosition: active
+        ? { chapterId: active, cursorPosition: cursors.get(active) ?? 1 }
+        : undefined,
     };
   }
   let lastBackup = 0;
@@ -322,14 +326,14 @@ export const useStudio = create<State>((set, get) => {
     deleteChapterInProject: async (projectId, chapterId) => {
       const { file } = get();
       if (file?.project.id === projectId) {
-        if (file.chapters.length <= 1) return false;
+        if (file.project.kind === "essay" && file.chapters.length <= 1) return false;
         get().cut(chapterId);
         return true;
       }
       let removed = false;
       await protect(async () => {
         const loaded = await disk.loadProjectFile(projectId);
-        if (loaded.chapters.length <= 1) return;
+        if (loaded.project.kind === "essay" && loaded.chapters.length <= 1) return;
         const idx = loaded.chapters.findIndex((c) => c.id === chapterId);
         if (idx < 0) return;
         await disk.backup(loaded, t().labelBeforeDelete).catch(() => get().notify(t().backupFailed));
@@ -342,12 +346,14 @@ export const useStudio = create<State>((set, get) => {
           ...loaded,
           project: { ...loaded.project, updatedAt: now() },
           chapters: chs,
-          ...(nextActive
+          ...(loaded.lastEditingPosition?.chapterId === chapterId
             ? {
-                lastEditingPosition: {
-                  chapterId: nextActive.id,
-                  cursorPosition: nextActive.cursor ?? 1,
-                },
+                lastEditingPosition: nextActive
+                  ? {
+                      chapterId: nextActive.id,
+                      cursorPosition: nextActive.cursor ?? 1,
+                    }
+                  : undefined,
               }
             : {}),
         };
@@ -398,6 +404,7 @@ export const useStudio = create<State>((set, get) => {
       if (!file) return false;
       const i = file.chapters.findIndex((c) => c.id === active);
       const ch = file.chapters[i];
+      if (!ch) return false;
       const parts = splitDocument(ch.content, offset);
       if (!parts) {
         notify(t().splitCursorHint);
@@ -420,13 +427,13 @@ export const useStudio = create<State>((set, get) => {
     },
     cut: (id) => {
       const { file, active } = get();
-      if (!file || file.chapters.length <= 1) return;
+      if (!file || (file.project.kind === "essay" && file.chapters.length <= 1)) return;
       const chs = order(file.chapters.filter((c) => c.id !== id));
       const i = file.chapters.findIndex((c) => c.id === id);
       if (i < 0) return;
       protectRevision(file, t().labelBeforeDelete);
       changed({ ...file, chapters: chs });
-      if (active === id) set({ active: chs[Math.min(i, chs.length - 1)].id });
+      if (active === id) set({ active: chs[Math.min(i, chs.length - 1)]?.id ?? "" });
     },
     restoreChapter: (c) => {
       const { file } = get();

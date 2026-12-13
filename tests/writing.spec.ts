@@ -565,3 +565,122 @@ test("neutral index/time defaults, complete right-click menus, and per-entry sta
   await button(p, "显示全部文稿").click();
   await expect(p.locator(".docItem.folder")).toHaveCount(1);
 });
+
+test("sidebar resizes smoothly by drag, clamps, persists across reload, resets on double-click, and collapses cleanly", async ({
+  page: p,
+}) => {
+  await startDoc(p);
+  const frame = p.locator(".navFrame");
+  const handle = p.locator(".sideResizer");
+  await expect(frame).toBeVisible();
+  await expect(handle).toBeVisible();
+  const initialBox = (await frame.boundingBox())!;
+  expect(Math.round(initialBox.width)).toBe(256);
+
+  // Drag right by +90px -> ~346px
+  const hBox = (await handle.boundingBox())!;
+  const startX = hBox.x + hBox.width / 2;
+  const startY = hBox.y + 220;
+  await p.mouse.move(startX, startY);
+  await p.mouse.down();
+  await p.mouse.move(startX + 90, startY, { steps: 10 });
+  await p.mouse.up();
+  await expect
+    .poll(async () => Math.round((await frame.boundingBox())!.width))
+    .toBe(346);
+
+  // Persists across reload
+  await p.reload();
+  await expect(frame).toBeVisible();
+  await expect
+    .poll(async () => Math.round((await frame.boundingBox())!.width))
+    .toBe(346);
+
+  // Clamp upper bound (drag way past 440px -> clamps at 440px)
+  const hBox2 = (await handle.boundingBox())!;
+  await p.mouse.move(hBox2.x + hBox2.width / 2, startY);
+  await p.mouse.down();
+  await p.mouse.move(hBox2.x + 300, startY, { steps: 10 });
+  await p.mouse.up();
+  await expect
+    .poll(async () => Math.round((await frame.boundingBox())!.width))
+    .toBe(440);
+
+  // Clamp lower bound (drag way below 200px -> clamps at 200px)
+  const hBox3 = (await handle.boundingBox())!;
+  await p.mouse.move(hBox3.x + hBox3.width / 2, startY);
+  await p.mouse.down();
+  await p.mouse.move(40, startY, { steps: 10 });
+  await p.mouse.up();
+  await expect
+    .poll(async () => Math.round((await frame.boundingBox())!.width))
+    .toBe(200);
+
+  // Double-click resizer resets smoothly to 256px
+  await handle.dblclick();
+  await expect
+    .poll(async () => Math.round((await frame.boundingBox())!.width))
+    .toBe(256);
+
+  // Ctrl+\ collapses sidebar smoothly to 0px and restores to 256px
+  await p.keyboard.press("Control+\\");
+  await expect(handle).toHaveCount(0);
+  await expect
+    .poll(async () => Math.round((await frame.boundingBox())!.width))
+    .toBe(0);
+  await p.keyboard.press("Control+\\");
+  await expect(handle).toBeVisible();
+  await expect
+    .poll(async () => Math.round((await frame.boundingBox())!.width))
+    .toBe(256);
+});
+
+test("deleting the only entry keeps the project empty (undoable & persisted), and fullscreen toggle/setting exist", async ({
+  page: p,
+}) => {
+  await button(p, "新建项目").click();
+  await p.getByLabel("项目名称").fill("漫长的江河");
+  await button(p, "创建").click();
+  await p.getByLabel("章节标题").fill("24岁的生日");
+
+  // Right-click the sole entry inside the project: Delete removes the entry while keeping the project folder (0)
+  await p.locator(".treeChildren .entry").first().click({ button: "right" });
+  const delItem = p.locator(".ctxMenu").getByRole("menuitem", { name: "删除" });
+  await expect(delItem).toBeEnabled();
+  await delItem.click();
+  await expect(p.getByRole("dialog")).toContainText("24岁的生日");
+  await p.getByRole("dialog").getByRole("button", { name: "删除章节" }).click();
+
+  // Project folder remains with 0 entries and calm empty-project canvas
+  await expect(p.locator(".docItem.folder")).toHaveCount(1);
+  await expect(p.locator(".docItem.folder .folderCount")).toHaveText("0");
+  await expect(p.locator(".treeEmpty")).toHaveText("暂无文稿");
+  await expect(p.locator(".emptyProject")).toContainText("漫长的江河");
+
+  // Undo restores the deleted sole entry right back into the project
+  await button(p, "撤销").click();
+  await expect(p.getByLabel("章节标题")).toHaveValue("24岁的生日");
+  await expect(p.locator(".docItem.folder .folderCount")).toHaveText("1");
+
+  // Delete again, persist across reload, then create a fresh entry from the empty-project canvas
+  await p.locator(".treeChildren .entry").first().click({ button: "right" });
+  await p.locator(".ctxMenu").getByRole("menuitem", { name: "删除" }).click();
+  await p.getByRole("dialog").getByRole("button", { name: "删除章节" }).click();
+  await expect(p.locator(".emptyProject")).toBeVisible();
+  await p.reload();
+  await expect(p.locator(".emptyProject")).toContainText("漫长的江河");
+  await p.locator(".emptyProject").getByRole("button", { name: "新建一篇" }).click();
+  await expect(p.locator(".chapterIndex")).toHaveText("01");
+
+  // Preferences exposes "专注模式自动全屏" (off by default) and Command Palette lists "进入全屏"
+  await button(p, "排版与偏好").click();
+  const zenFs = p.getByLabel("专注模式自动全屏");
+  await expect(zenFs).not.toBeChecked();
+  await zenFs.click();
+  await expect(zenFs).toBeChecked();
+  await button(p, "完成").click();
+  await p.keyboard.press("Control+k");
+  await p.getByLabel("搜索命令").fill("全屏");
+  await expect(p.locator(".commandResults")).toContainText("进入全屏");
+  await p.keyboard.press("Escape");
+});

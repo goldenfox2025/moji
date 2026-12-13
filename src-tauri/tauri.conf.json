@@ -20,6 +20,9 @@
         "preventOverflow": { "width": 24, "height": 64 },
         "theme": "Dark",
         "backgroundColor": "#1a1b1d",
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": { "x": 16, "y": 20 },
         "visible": false,
         "center": true
       }

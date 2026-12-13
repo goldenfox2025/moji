@@ -6,6 +6,7 @@ export const modKey = isMac ? "⌘" : "Ctrl";
 export const altKey = isMac ? "⌥" : "Alt";
 export const shiftKey = isMac ? "⇧" : "Shift";
 export const redoKey = isMac ? "⌘ ⇧ Z" : "Ctrl Y";
+export const fullscreenKey = isMac ? "⌃ ⌘ F" : "F11";
 
 let activeLang: Lang | null = null;
 
@@ -65,6 +66,7 @@ const zh = {
   autoPair: "符号自动匹配",
   focusBlock: "当前段聚焦",
   typewriter: "打字机居中滚动",
+  zenFullscreen: "专注模式自动全屏",
   fontSize: "字号",
   lineHeight: "行距",
   lineWidth: "版心宽度",
@@ -174,6 +176,10 @@ const zh = {
   deleteChapterTitle: "删除章节？",
   deleteChapterBefore: "将删除",
   deleteChapterAfter: "，可在操作后撤销。",
+  emptyProjectSide: "暂无文稿",
+  emptyProjectHint: "这个项目里还没有文稿。",
+  projectNewEntryHint: "在当前项目中开始写作",
+  projectInfoHint: "编辑名称、备注与标注方式",
   keepOneChapter: "分章文稿至少保留一章。",
   deletedChapterPrefix: "已删除",
   undo: "撤销",
@@ -185,15 +191,20 @@ const zh = {
 
   // Topbar / Menu / Window
   sidebar: `侧栏 (${modKey} \\)`,
+  resizeSidebar: "调整侧栏宽度",
+  resizeSidebarTip: "拖动调整侧栏宽度 · 双击恢复默认",
   back: "后退",
   forward: "前进",
   docInfo: "文稿信息",
+  projectInfo: "项目信息",
   selectChapterTitle: "选中章节标题",
   textFormat: "文字格式",
   enterFocus: "专注模式 (F8)",
   exitFocus: "退出专注 (Esc)",
   focusModeCmd: "专注模式",
   exitFocusCmd: "退出专注",
+  enterFullscreen: "进入全屏",
+  exitFullscreen: "退出全屏",
   moreActions: "更多操作",
   splitAtCursor: "在光标处分章",
   splitAtCursorTip: "将光标后的正文移到下一章",
@@ -331,6 +342,7 @@ const zh = {
     ["查找与替换", `${modKey} F`],
     ["收起或展开侧栏", `${modKey} \\`],
     ["切换专注模式", "F8"],
+    ["进入或退出全屏", fullscreenKey],
     ["退出查找或专注", "Esc"],
     ["加粗 / 斜体", `${modKey} B / I`],
     ["撤销 / 重做", `${modKey} Z / ${redoKey}`],
@@ -399,6 +411,7 @@ const en: typeof zh = {
   autoPair: "Auto-pair symbols",
   focusBlock: "Focus active paragraph",
   typewriter: "Typewriter scrolling",
+  zenFullscreen: "Fullscreen in Focus Mode",
   fontSize: "Font Size",
   lineHeight: "Line Height",
   lineWidth: "Line Width",
@@ -509,6 +522,10 @@ const en: typeof zh = {
   deleteChapterTitle: "Delete chapter?",
   deleteChapterBefore: "Delete",
   deleteChapterAfter: "? You can undo right after.",
+  emptyProjectSide: "No entries yet",
+  emptyProjectHint: "No entries in this project yet.",
+  projectNewEntryHint: "Start writing in this project",
+  projectInfoHint: "Edit name, notes, and header style",
   keepOneChapter: "A multi-chapter document must keep at least one chapter.",
   deletedChapterPrefix: "Deleted",
   undo: "Undo",
@@ -520,15 +537,20 @@ const en: typeof zh = {
 
   // Topbar / Menu / Window
   sidebar: `Sidebar (${modKey} \\)`,
+  resizeSidebar: "Resize sidebar",
+  resizeSidebarTip: "Drag to resize · Double-click to reset",
   back: "Back",
   forward: "Forward",
   docInfo: "Document Info",
+  projectInfo: "Project Info",
   selectChapterTitle: "Select chapter title",
   textFormat: "Formatting",
   enterFocus: "Focus Mode (F8)",
   exitFocus: "Exit Focus (Esc)",
   focusModeCmd: "Focus Mode",
   exitFocusCmd: "Exit Focus",
+  enterFullscreen: "Enter Fullscreen",
+  exitFullscreen: "Exit Fullscreen",
   moreActions: "More actions",
   splitAtCursor: "Split at Cursor",
   splitAtCursorTip: "Move text after the cursor into a new chapter",
@@ -666,6 +688,7 @@ const en: typeof zh = {
     ["Find & Replace", `${modKey} F`],
     ["Toggle Sidebar", `${modKey} \\`],
     ["Toggle Focus Mode", "F8"],
+    ["Toggle Fullscreen", fullscreenKey],
     ["Exit Find / Focus", "Esc"],
     ["Bold / Italic", `${modKey} B / I`],
     ["Undo / Redo", `${modKey} Z / ${redoKey}`],

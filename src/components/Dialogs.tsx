@@ -142,7 +142,7 @@ export function Dialogs({
   if (!f || !book) return null;
   if (name === "metadata")
     return (
-      <Modal title={tr.docInfo} close={close}>
+      <Modal title={single ? tr.docInfo : tr.projectInfo} close={close}>
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -166,10 +166,10 @@ export function Dialogs({
           }}
         >
           <label className="field">
-            {tr.docNameField}
+            {single ? tr.docNameField : tr.projectNameField}
             <input
               data-initial
-              placeholder={tr.docNamePlaceholder}
+              placeholder={single ? tr.docNamePlaceholder : tr.projectNamePlaceholder}
               value={meta.name}
               onChange={(e) => update({ ...meta, name: e.target.value })}
             />

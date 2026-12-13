@@ -37,10 +37,13 @@ export function formatTimestampLabel(iso?: string) {
     String(d.getMinutes()).padStart(2, "0")
   );
 }
-export function formatShortDateLabel(iso?: string) {
-  const d = iso ? new Date(iso) : new Date();
-  if (Number.isNaN(d.getTime())) return localDay().slice(5);
-  return String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+export function formatShortDateLabel(iso?: string, nowDate = new Date()) {
+  const d = iso ? new Date(iso) : nowDate;
+  if (Number.isNaN(d.getTime())) return localDay(nowDate).slice(5);
+  const mmdd = String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  return d.getFullYear() !== nowDate.getFullYear()
+    ? String(d.getFullYear()).slice(-2) + "-" + mmdd
+    : mmdd;
 }
 export function toDoc(text: string) {
   return JSON.stringify({
@@ -116,7 +119,7 @@ export function standaloneOrderMap(
 export function draftName(file: ProjectFile, lang: Lang = getLang()) {
   return (
     file.project.name.trim() ||
-    chapterPreview(file.chapters[0].content) ||
+    (file.chapters[0] ? chapterPreview(file.chapters[0].content) : "") ||
     t(lang).untitledDoc
   );
 }
@@ -161,7 +164,7 @@ export function validateFile(raw: ProjectFile): ProjectFile {
     !raw?.project ||
     typeof raw.project.name !== "string" ||
     !Array.isArray(raw.chapters) ||
-    !raw.chapters.length
+    (!raw.chapters.length && raw.project.kind !== "novel")
   )
     throw new Error(tr.invalidMojiFile);
   const ids = new Set<string>();

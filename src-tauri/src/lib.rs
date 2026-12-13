@@ -1,27 +1,61 @@
 use tauri::Manager;
 
+fn reveal_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    } else if let Some(config) = app.config().app.windows.first() {
+        if let Ok(window) =
+            tauri::WebviewWindowBuilder::from_config(app, config).and_then(|b| b.build())
+        {
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.show();
-            let _ = window.unminimize();
-            let _ = window.set_focus();
-        }
+        reveal_main_window(app);
     }));
-    builder
-        .setup(|_app| {
-            #[cfg(target_os = "windows")]
-            if let Some(window) = _app.get_webview_window("main") {
+    let app = builder
+        .setup(|app| {
+            if let Some(window) = app.get_webview_window("main") {
+                #[cfg(target_os = "windows")]
                 let _ = window.set_decorations(false);
+
+                // Failsafe in case WebView startup scripts or timers are throttled while hidden (e.g. macOS WKWebView).
+                let fallback = window.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(900));
+                    if matches!(fallback.is_visible(), Ok(false)) {
+                        let _ = fallback.show();
+                        let _ = fallback.set_focus();
+                    }
+                });
             }
             Ok(())
         })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|_app_handle, _event| {
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen {
+            has_visible_windows,
+            ..
+        } = _event
+        {
+            if !has_visible_windows {
+                reveal_main_window(_app_handle);
+            }
+        }
+    });
 }

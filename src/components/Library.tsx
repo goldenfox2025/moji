@@ -219,6 +219,41 @@ export function chooseFile() {
   document.getElementById("importFile")?.click();
 }
 
+function Collapse({ open, children }: { open: boolean; children: ReactNode }) {
+  const [mounted, setMounted] = useState(open);
+  const [shown, setShown] = useState(open);
+  const [settled, setSettled] = useState(open);
+  useEffect(() => {
+    if (open) {
+      setMounted(true);
+      let id1 = 0;
+      let id2 = 0;
+      let settleTimer = 0;
+      id1 = requestAnimationFrame(() => {
+        id2 = requestAnimationFrame(() => {
+          setShown(true);
+          settleTimer = window.setTimeout(() => setSettled(true), 210);
+        });
+      });
+      return () => {
+        cancelAnimationFrame(id1);
+        cancelAnimationFrame(id2);
+        window.clearTimeout(settleTimer);
+      };
+    }
+    setSettled(false);
+    setShown(false);
+    const tmr = window.setTimeout(() => setMounted(false), 210);
+    return () => window.clearTimeout(tmr);
+  }, [open]);
+  if (!mounted) return null;
+  return (
+    <div className={"treeCollapse" + (shown ? " open" : "") + (settled ? " settled" : "")}>
+      <div className="treeCollapseInner">{children}</div>
+    </div>
+  );
+}
+
 function OtherChapters({
   id,
   lang,
@@ -236,7 +271,7 @@ function OtherChapters({
   close: () => void;
   onSetLabelMode: (mode: LabelMode) => void;
   onToggleStar: (chapterId: string) => void;
-  onDeleteChapter: (chapterId: string, label: string, total: number) => void;
+  onDeleteChapter: (chapterId: string, label: string) => void;
 }) {
   const tr = t(lang);
   const [rows, show] = useState<CachedChapter[] | undefined>(() => chapterCache.get(id));
@@ -266,7 +301,8 @@ function OtherChapters({
     <div className="treeChildren previewChapters">
       <div className="chScroll">
         {rows ? (
-          rows.map((c, i) => {
+          rows.length ? (
+            rows.map((c, i) => {
             const label = c.title.trim() || c.preview || tr.untitledChapter;
             const untitled = !c.title.trim() && !c.preview;
             return (
@@ -324,8 +360,7 @@ function OtherChapters({
                       label: tr.deleteItem,
                       icon: <Trash2 />,
                       danger: true,
-                      disabled: rows.length <= 1,
-                      run: () => onDeleteChapter(c.id, label, rows.length),
+                      run: () => onDeleteChapter(c.id, label),
                     },
                   ])
                 }
@@ -353,7 +388,10 @@ function OtherChapters({
                 </div>
               </div>
             );
-          })
+            })
+          ) : (
+            <div className="treeEmpty">{tr.emptyProjectSide}</div>
+          )
         ) : (
           <small>{problem || tr.loading}</small>
         )}
@@ -425,7 +463,6 @@ export function Library({
     projectId: string;
     chapterId: string;
     label: string;
-    total: number;
   }>();
   const [cacheVer, bumpCache] = useState(0);
   const [log, report] = useState(false);
@@ -1001,33 +1038,34 @@ export function Library({
                   </div>
                 </div>
               ) : (
-                unfolded &&
-                (active ? (
-                  children
-                ) : (
-                  <OtherChapters
-                    id={b.id}
-                    lang={lang}
-                    timeMode={isTime}
-                    cacheVer={cacheVer}
-                    close={close}
-                    onSetLabelMode={(mode) => void setLabelMode(b.id, mode)}
-                    onToggleStar={(chapterId) => {
-                      const prev = chapterCache.get(b.id);
-                      if (prev) {
-                        chapterCache.set(
-                          b.id,
-                          prev.map((x) => (x.id === chapterId ? { ...x, starred: !x.starred } : x)),
-                        );
-                        bumpCache((n) => n + 1);
+                <Collapse open={unfolded}>
+                  {active ? (
+                    children
+                  ) : (
+                    <OtherChapters
+                      id={b.id}
+                      lang={lang}
+                      timeMode={isTime}
+                      cacheVer={cacheVer}
+                      close={close}
+                      onSetLabelMode={(mode) => void setLabelMode(b.id, mode)}
+                      onToggleStar={(chapterId) => {
+                        const prev = chapterCache.get(b.id);
+                        if (prev) {
+                          chapterCache.set(
+                            b.id,
+                            prev.map((x) => (x.id === chapterId ? { ...x, starred: !x.starred } : x)),
+                          );
+                          bumpCache((n) => n + 1);
+                        }
+                        void toggleChapterStar(b.id, chapterId);
+                      }}
+                      onDeleteChapter={(chapterId, label) =>
+                        setRemoveSub({ projectId: b.id, chapterId, label })
                       }
-                      void toggleChapterStar(b.id, chapterId);
-                    }}
-                    onDeleteChapter={(chapterId, label, total) =>
-                      setRemoveSub({ projectId: b.id, chapterId, label, total })
-                    }
-                  />
-                ))
+                    />
+                  )}
+                </Collapse>
               )}
             </div>
           );
@@ -1097,43 +1135,35 @@ export function Library({
       {removeSub && (
         <Modal title={tr.deleteChapterTitle} close={() => setRemoveSub(undefined)}>
           <p className="confirmLine">
-            {removeSub.total > 1 ? (
-              <>
-                {tr.deleteChapterBefore}
-                <span className="nameChip">{removeSub.label}</span>
-                {tr.deleteChapterAfter}
-              </>
-            ) : (
-              tr.keepOneChapter
-            )}
+            {tr.deleteChapterBefore}
+            <span className="nameChip">{removeSub.label}</span>
+            {tr.deleteChapterAfter}
           </p>
           <footer>
             <button data-initial onClick={() => setRemoveSub(undefined)}>
               {tr.cancel}
             </button>
-            {removeSub.total > 1 && (
-              <button
-                className="danger"
-                onClick={() => {
-                  const target = removeSub;
-                  setRemoveSub(undefined);
-                  void deleteChapterInProject(target.projectId, target.chapterId).then((ok) => {
-                    if (ok) {
-                      const prev = chapterCache.get(target.projectId);
-                      if (prev) {
-                        chapterCache.set(
-                          target.projectId,
-                          prev.filter((c) => c.id !== target.chapterId),
-                        );
-                      }
-                      bumpCache((n) => n + 1);
+            <button
+              className="danger"
+              onClick={() => {
+                const target = removeSub;
+                setRemoveSub(undefined);
+                void deleteChapterInProject(target.projectId, target.chapterId).then((ok) => {
+                  if (ok) {
+                    const prev = chapterCache.get(target.projectId);
+                    if (prev) {
+                      chapterCache.set(
+                        target.projectId,
+                        prev.filter((c) => c.id !== target.chapterId),
+                      );
                     }
-                  });
-                }}
-              >
-                {tr.deleteChapter}
-              </button>
-            )}
+                    bumpCache((n) => n + 1);
+                  }
+                });
+              }}
+            >
+              {tr.deleteChapter}
+            </button>
           </footer>
         </Modal>
       )}

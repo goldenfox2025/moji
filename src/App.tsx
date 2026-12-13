@@ -1,9 +1,10 @@
-import { useState, useEffect, useRef, useCallback, useLayoutEffect } from "react";
+import { useState, useEffect, useRef, useCallback, useLayoutEffect, type CSSProperties } from "react";
 import {
   ChevronLeft,
   ChevronRight,
   BookOpen,
   Plus,
+  Folder,
   FolderPlus,
   SquarePen,
   FileUp,
@@ -19,7 +20,9 @@ import {
   Keyboard,
   Loader2,
   Maximize,
+  Maximize2,
   Minimize,
+  Minimize2,
   Minus,
   NotebookPen,
   PanelLeft,
@@ -37,7 +40,13 @@ import { useStudio } from "./store";
 import { Library, ImportFile, chooseFile } from "./components/Library";
 import { Home } from "./components/Home";
 import { ChapterList } from "./components/ChapterList";
-import { useCustomFrame, WindowControls, useVisits } from "./components/Desktop";
+import {
+  useCustomFrame,
+  useFullscreen,
+  useMacOverlay,
+  WindowControls,
+  useVisits,
+} from "./components/Desktop";
 import { CommandPalette } from "./components/CommandPalette";
 import { Editor, Tools, CursorLocation } from "./components/Editor";
 import { ContextMenuHost } from "./components/ContextMenu";
@@ -53,7 +62,14 @@ import {
 } from "./components/Common";
 import { chapterLabel, format, localDay, draftName, standaloneOrderMap, summarize } from "./utils/manuscript";
 import { getChapterStats } from "./utils/wordCount";
-import { modKey, quickFontLabels, setActiveLang, shiftKey, t } from "./utils/i18n";
+import {
+  fullscreenKey,
+  modKey,
+  quickFontLabels,
+  setActiveLang,
+  shiftKey,
+  t,
+} from "./utils/i18n";
 import type { Chapter, LabelMode } from "./types";
 
 function useLifecycle() {
@@ -116,6 +132,8 @@ function Desk({
   setPref,
   settings,
   custom,
+  macOverlay,
+  fs,
   revealed,
   visits,
   expanded,
@@ -127,6 +145,8 @@ function Desk({
   setPref: (v: Pref) => void;
   settings: () => void;
   custom: boolean;
+  macOverlay: boolean;
+  fs: ReturnType<typeof useFullscreen>;
   revealed: boolean;
   visits: ReturnType<typeof useVisits>;
   expanded: Set<string>;
@@ -171,11 +191,23 @@ function Desk({
   const [formats, formatting] = useState(false);
   const formatRef = useRef<HTMLDivElement>(null);
   const [left, setLeft] = usePref("directory", true);
+  const [savedSideWidth, setSavedSideWidth] = usePref<number>("sideWidth", 256);
+  const clampSideWidth = useCallback(
+    (w: number) => Math.round(Math.max(200, Math.min(440, Math.max(220, innerWidth - 420), w))),
+    [],
+  );
+  const effectiveSideWidth = clampSideWidth(typeof savedSideWidth === "number" ? savedSideWidth : 256);
+  const deskRef = useRef<HTMLDivElement>(null);
+  const navFrameRef = useRef<HTMLDivElement>(null);
+  const [resizingSide, setResizingSide] = useState(false);
   const [zen, focus] = useState(false);
+  const zenEnteredFsRef = useRef(false);
   const [typing, setTyping] = useState(false);
   const typingTimer = useRef<number>();
   const [narrow, resize] = useState(innerWidth < 1100);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerMounted, setDrawerMounted] = useState(false);
+  const [drawerShown, setDrawerShown] = useState(false);
   const [dialog, show] = useState<DialogName>();
   const [palette, command] = useState(false);
   const [menu, toggle] = useState(false);
@@ -183,6 +215,15 @@ function Desk({
   const [find, search] = useState<string | null>(null);
   const [ed, ready] = useState<Tip | null>(null);
   const [undo, recover] = useState<Chapter>();
+
+  const setFullscreen = fs.setFullscreen;
+  const exitZen = useCallback(() => {
+    focus(false);
+    if (zenEnteredFsRef.current) {
+      zenEnteredFsRef.current = false;
+      void setFullscreen(false);
+    }
+  }, [setFullscreen]);
 
   const bookId = book?.id ?? "";
   // Reset only transient per-project overlays without unmounting <Desk> (prevents project-switch flicker).
@@ -192,8 +233,11 @@ function Desk({
     formatting(false);
     recover(undefined);
     panel("docs");
-    if (!bookId) focus(false);
-  }, [bookId]);
+    if (!bookId) exitZen();
+  }, [bookId, exitZen]);
+  useEffect(() => {
+    if (!fs.fullscreen) zenEnteredFsRef.current = false;
+  }, [fs.fullscreen]);
 
   const onTyping = useCallback(() => {
     setTyping(true);
@@ -231,7 +275,15 @@ function Desk({
   const flipLeft = () => (narrow ? setDrawerOpen((v) => !v) : setLeft(!left));
   const switchFocus = () => {
     setDrawerOpen(false);
-    focus(!zen);
+    if (zen) {
+      exitZen();
+    } else {
+      focus(true);
+      if (pref.zenFullscreen && isTauri() && !fs.fullscreen) {
+        zenEnteredFsRef.current = true;
+        void fs.setFullscreen(true);
+      }
+    }
     ed?.commands.focus();
   };
   const go = useCallback(
@@ -306,12 +358,70 @@ function Desk({
     }
   };
 
+  const startResizeSide = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || narrow || !directory) return;
+    e.preventDefault();
+    const handle = e.currentTarget;
+    handle.setPointerCapture(e.pointerId);
+    const startX = e.clientX;
+    const startW = navFrameRef.current?.getBoundingClientRect().width || effectiveSideWidth;
+    let latest = Math.round(startW);
+    let done = false;
+    setResizingSide(true);
+    const onMove = (ev: PointerEvent) => {
+      latest = clampSideWidth(startW + (ev.clientX - startX));
+      deskRef.current?.style.setProperty("--sideWidth", latest + "px");
+    };
+    const finish = () => {
+      if (done) return;
+      done = true;
+      handle.removeEventListener("pointermove", onMove);
+      handle.removeEventListener("pointerup", finish);
+      handle.removeEventListener("pointercancel", finish);
+      handle.removeEventListener("lostpointercapture", finish);
+      if (handle.hasPointerCapture(e.pointerId)) handle.releasePointerCapture(e.pointerId);
+      setResizingSide(false);
+      deskRef.current?.style.setProperty("--sideWidth", latest + "px");
+      if (latest !== savedSideWidth) setSavedSideWidth(latest);
+    };
+    handle.addEventListener("pointermove", onMove);
+    handle.addEventListener("pointerup", finish);
+    handle.addEventListener("pointercancel", finish);
+    handle.addEventListener("lostpointercapture", finish);
+  };
+
   const today = library.dailyRecords.find((r) => r.date === localDay())?.wordsWritten ?? 0;
   const total = f ? f.chapters.reduce((sum, c) => sum + getChapterStats(c).totalChars, 0) : 0;
   const libraryTotal = liveDocs.reduce((sum, b) => sum + b.totalWords, 0);
   const current = f ? total - (session?.startWords ?? 0) : 0;
   const displayed = today + Math.max(0, current);
   const directory = !zen && (narrow ? drawerOpen : left);
+  useEffect(() => {
+    const frame = navFrameRef.current as (HTMLDivElement & { inert?: boolean }) | null;
+    if (frame) frame.inert = !narrow && !directory;
+  }, [narrow, directory]);
+  useEffect(() => {
+    if (!narrow) {
+      setDrawerMounted(false);
+      setDrawerShown(false);
+      return;
+    }
+    if (drawerOpen && !zen) {
+      setDrawerMounted(true);
+      let id1 = 0;
+      let id2 = 0;
+      id1 = requestAnimationFrame(() => {
+        id2 = requestAnimationFrame(() => setDrawerShown(true));
+      });
+      return () => {
+        cancelAnimationFrame(id1);
+        cancelAnimationFrame(id2);
+      };
+    }
+    setDrawerShown(false);
+    const tmr = window.setTimeout(() => setDrawerMounted(false), 220);
+    return () => window.clearTimeout(tmr);
+  }, [narrow, drawerOpen, zen]);
   const title = f ? draftName(f, pref.lang) : tr.home;
   useEffect(() => {
     document.title = f ? title + " · " + tr.appName : tr.appTitle;
@@ -374,8 +484,11 @@ function Desk({
     } else if (mod && k === "s") {
       e.preventDefault();
       if (f) void save(true);
+    } else if (e.key === "F11" || (e.ctrlKey && e.metaKey && k === "f")) {
+      e.preventDefault();
+      fs.toggleFullscreen();
     } else if (mod && k === "f") {
-      if (!f) return;
+      if (!f || !ch) return;
       e.preventDefault();
       setDrawerOpen(false);
       search("");
@@ -391,7 +504,7 @@ function Desk({
       e.preventDefault();
       flipLeft();
     } else if (k === "f8") {
-      if (!f) return;
+      if (!f || !ch) return;
       e.preventDefault();
       switchFocus();
     } else if (k === "escape") {
@@ -401,7 +514,7 @@ function Desk({
       else if (find !== null) {
         search(null);
         ed?.commands.focus();
-      } else if (zen) focus(false);
+      } else if (zen) exitZen();
     } else if (
       e.altKey &&
       f &&
@@ -457,57 +570,105 @@ function Desk({
     unsaved: tr.saveUnsaved,
     error: tr.saveError,
   }[saveState];
+  const sidebarContent = (
+    <div className={"navigation" + (narrow && drawerShown ? " drawerOpen" : "")}>
+      {single || side === "docs" || !f ? (
+        <Library
+          lang={pref.lang}
+          tab={libTab}
+          setTab={setLibTab}
+          standaloneLabelMode={pref.standaloneLabelMode}
+          setStandaloneLabelMode={setStandaloneLabelMode}
+          close={() => setDrawerOpen(false)}
+          goHome={goHome}
+          settings={settings}
+          create={newDraft}
+          createProject={() => fileMenu("newProject")}
+          openDialog={fileMenu}
+          add={create}
+          searchAll={openPalette}
+          details={showDetails}
+          expanded={expanded}
+          toggleFolder={toggleFolder}
+          openFolder={openFolder}
+          collapseAll={collapseAll}
+        >
+          {f && <ChapterList lang={pref.lang} embedded select={go} close={flipLeft} add={create} />}
+        </Library>
+      ) : (
+        <>
+          <div className="detailHead" data-tauri-drag-region>
+            <Icon label={tr.backToDocs} onClick={browse}>
+              <ChevronLeft />
+            </Icon>
+            <span className="detailTitle">{tr.outline}</span>
+          </div>
+          <ChapterList lang={pref.lang} select={go} close={flipLeft} add={create} />
+        </>
+      )}
+    </div>
+  );
   return (
     <div
+      ref={deskRef}
+      style={{ "--sideWidth": effectiveSideWidth + "px" } as CSSProperties}
       className={
         "desk shell" +
         (revealed ? " appEnter" : " appHidden") +
         (zen ? " zen" : "") +
-        (typing ? " isTyping" : "")
+        (typing ? " isTyping" : "") +
+        (resizingSide ? " resizingSide" : "") +
+        (macOverlay ? " macOverlay" : "") +
+        (fs.fullscreen ? " isFullscreen" : "") +
+        (!narrow && directory ? " sidebarOpen" : "")
       }
     >
-      {drawerOpen && narrow && (
-        <button aria-label={tr.closeOverlay} className="scrim" onClick={() => setDrawerOpen(false)} />
+      {narrow && drawerMounted && (
+        <button
+          aria-label={tr.closeOverlay}
+          className={"scrim" + (drawerShown ? " drawerOpen" : "")}
+          onClick={() => setDrawerOpen(false)}
+        />
       )}
-      {directory && (
-        <div className="navigation">
-          {single || side === "docs" || !f ? (
-            <Library
-              lang={pref.lang}
-              tab={libTab}
-              setTab={setLibTab}
-              standaloneLabelMode={pref.standaloneLabelMode}
-              setStandaloneLabelMode={setStandaloneLabelMode}
-              close={() => setDrawerOpen(false)}
-              goHome={goHome}
-              settings={settings}
-              create={newDraft}
-              createProject={() => fileMenu("newProject")}
-              openDialog={fileMenu}
-              add={create}
-              searchAll={openPalette}
-              details={showDetails}
-              expanded={expanded}
-              toggleFolder={toggleFolder}
-              openFolder={openFolder}
-              collapseAll={collapseAll}
-            >
-              {f && <ChapterList lang={pref.lang} embedded select={go} close={flipLeft} add={create} />}
-            </Library>
-          ) : (
-            <>
-              <div className="detailHead" data-tauri-drag-region>
-                <Icon label={tr.backToDocs} onClick={browse}>
-                  <ChevronLeft />
-                </Icon>
-                <span className="detailTitle">{tr.outline}</span>
-              </div>
-              <ChapterList lang={pref.lang} select={go} close={flipLeft} add={create} />
-            </>
-          )}
+      {narrow ? (
+        drawerMounted && sidebarContent
+      ) : (
+        <div
+          ref={navFrameRef}
+          className={"navFrame" + (!directory ? " collapsed" : "")}
+          aria-hidden={!directory}
+        >
+          {sidebarContent}
         </div>
       )}
       <div className="writing">
+        {!narrow && directory && (
+          <div
+            role="separator"
+            tabIndex={0}
+            aria-orientation="vertical"
+            aria-label={tr.resizeSidebar}
+            aria-valuemin={200}
+            aria-valuemax={440}
+            aria-valuenow={effectiveSideWidth}
+            title={tr.resizeSidebarTip}
+            className={"sideResizer" + (resizingSide ? " active" : "")}
+            onPointerDown={startResizeSide}
+            onDoubleClick={() => setSavedSideWidth(256)}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowLeft") {
+                e.preventDefault();
+                setSavedSideWidth(clampSideWidth(effectiveSideWidth - 16));
+              } else if (e.key === "ArrowRight") {
+                e.preventDefault();
+                setSavedSideWidth(clampSideWidth(effectiveSideWidth + 16));
+              } else if (e.key === "Home") {
+                e.preventDefault();
+                setSavedSideWidth(256);
+              }
+            }}
+          />
+        )}
         <header className="bar" data-tauri-drag-region onPointerDownCapture={syncCaret}>
           {!zen && (
             <div className="row barLeft" data-tauri-drag-region>
@@ -523,7 +684,11 @@ function Desk({
               <div className="crumbs">
                 {f ? (
                   <>
-                    <button className="titleButton" title={tr.docInfo} onClick={() => show("metadata")}>
+                    <button
+                      className="titleButton"
+                      title={single ? tr.docInfo : tr.projectInfo}
+                      onClick={() => show("metadata")}
+                    >
                       <b>{title}</b>
                     </button>
                     {!single && ch && (
@@ -546,7 +711,7 @@ function Desk({
             </div>
           )}
           <div className="row barRight" data-tauri-drag-region>
-            {!zen && f && (
+            {!zen && f && ch && (
               <div className="menuWrap" ref={formatRef}>
                 <button
                   className="formatToggle"
@@ -622,7 +787,7 @@ function Desk({
                       <>
                         <button onClick={() => fileMenu("metadata")}>
                           <NotebookPen />
-                          {tr.docInfo}
+                          {single ? tr.docInfo : tr.projectInfo}
                         </button>
                         <button onClick={toggleLabelMode}>
                           {timeMode ? <Hash /> : <Clock3 />}
@@ -644,10 +809,12 @@ function Desk({
                           <Plus />
                           {tr.newChapter}
                         </button>
-                        <button onClick={divide} title={tr.splitAtCursorTip}>
-                          <Scissors />
-                          {tr.splitAtCursor}
-                        </button>
+                        {ch && (
+                          <button onClick={divide} title={tr.splitAtCursorTip}>
+                            <Scissors />
+                            {tr.splitAtCursor}
+                          </button>
+                        )}
                       </>
                     )}
                     <button
@@ -661,10 +828,12 @@ function Desk({
                     </button>
                     {f && (
                       <>
-                        <button onClick={openFind}>
-                          <Search />
-                          {tr.findAndReplace}
-                        </button>
+                        {ch && (
+                          <button onClick={openFind}>
+                            <Search />
+                            {tr.findAndReplace}
+                          </button>
+                        )}
                         {!single && (
                           <button onClick={showDetails}>
                             <BookOpen />
@@ -682,6 +851,15 @@ function Desk({
                       </>
                     )}
                     <hr />
+                    <button
+                      onClick={() => {
+                        toggle(false);
+                        fs.toggleFullscreen();
+                      }}
+                    >
+                      {fs.fullscreen ? <Minimize2 /> : <Maximize2 />}
+                      {fs.fullscreen ? tr.exitFullscreen : tr.enterFullscreen}
+                    </button>
                     <button
                       onClick={() => {
                         toggle(false);
@@ -712,13 +890,13 @@ function Desk({
                 )}
               </div>
             )}
-            {f && (
+            {f && ch && (
               <Icon label={zen ? tr.exitFocus : tr.enterFocus} onClick={switchFocus}>
                 {zen ? <Minimize /> : <Maximize />}
               </Icon>
             )}
           </div>
-          {custom && <WindowControls lang={pref.lang} />}
+          {custom && <WindowControls lang={pref.lang} fullscreen={fs.fullscreen} />}
         </header>
         <div className="workspace">
           <main className="canvas">
@@ -736,6 +914,37 @@ function Desk({
                 standaloneIndex={standaloneIdx}
                 onSetStandaloneLabelMode={setStandaloneLabelMode}
               />
+            ) : f && book ? (
+              <div className="homeCanvas">
+                <div className="homeInner emptyProject">
+                  <div className="homeHead">
+                    <div className="homeMark">
+                      <Folder />
+                    </div>
+                    <div className="homeIntro">
+                      <h1>{title}</h1>
+                      <p>{book.description.trim() || tr.emptyProjectHint}</p>
+                    </div>
+                  </div>
+                  <div className="homeActions projectActions">
+                    <button type="button" className="homeAction primaryAction" onClick={create}>
+                      <Plus />
+                      <span>
+                        <b>{tr.newPage}</b>
+                        <small>{tr.projectNewEntryHint}</small>
+                      </span>
+                      <kbd>{`${modKey} ${shiftKey} N`}</kbd>
+                    </button>
+                    <button type="button" className="homeAction" onClick={() => fileMenu("metadata")}>
+                      <NotebookPen />
+                      <span>
+                        <b>{tr.projectInfo}</b>
+                        <small>{tr.projectInfoHint}</small>
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              </div>
             ) : (
               <Home
                 lang={pref.lang}
@@ -776,7 +985,7 @@ function Desk({
           {f && ch && !single && (
             <span>{tr.chapterChars(format(getChapterStats(ch).totalChars, pref.lang))}</span>
           )}
-          {f && !single && <span className="statusSeparator">·</span>}
+          {f && ch && !single && <span className="statusSeparator">·</span>}
           {f && <span>{tr.totalChars(format(total, pref.lang))}</span>}
           {!zen && (
             <button
@@ -843,24 +1052,28 @@ function Desk({
                     icon: <Plus />,
                     run: create,
                   },
-                  { label: tr.splitAtCursor, icon: <Scissors />, run: divide },
+                  ...(ch ? [{ label: tr.splitAtCursor, icon: <Scissors />, run: divide }] : []),
                 ]
               : []),
             { label: tr.importDoc, keys: `${modKey} O`, icon: <FileUp />, run: chooseFile },
             ...(f
               ? [
-                  {
-                    label: tr.findAndReplace,
-                    keys: `${modKey} F`,
-                    icon: <Search />,
-                    run: openFind,
-                  },
-                  {
-                    label: zen ? tr.exitFocusCmd : tr.focusModeCmd,
-                    keys: "F8",
-                    icon: zen ? <Minimize /> : <Maximize />,
-                    run: switchFocus,
-                  },
+                  ...(ch
+                    ? [
+                        {
+                          label: tr.findAndReplace,
+                          keys: `${modKey} F`,
+                          icon: <Search />,
+                          run: openFind,
+                        },
+                        {
+                          label: zen ? tr.exitFocusCmd : tr.focusModeCmd,
+                          keys: "F8",
+                          icon: zen ? <Minimize /> : <Maximize />,
+                          run: switchFocus,
+                        },
+                      ]
+                    : []),
                   {
                     label: tr.saveLocalCmd,
                     keys: `${modKey} S`,
@@ -871,6 +1084,13 @@ function Desk({
                   { label: tr.exportDoc, icon: <Download />, run: () => fileMenu("export") },
                 ]
               : []),
+            {
+              label: fs.fullscreen ? tr.exitFullscreen : tr.enterFullscreen,
+              keys: fullscreenKey,
+              keywords: "fullscreen 全屏 彻底全屏",
+              icon: fs.fullscreen ? <Minimize2 /> : <Maximize2 />,
+              run: fs.toggleFullscreen,
+            },
             { label: tr.preferences, icon: <Settings2 />, run: settings },
             {
               label: tr.switchLanguage,
@@ -879,7 +1099,15 @@ function Desk({
               run: toggleLanguage,
             },
             ...(f && !single ? [{ label: tr.browseChapters, icon: <BookOpen />, run: showDetails }] : []),
-            ...(f ? [{ label: tr.docInfo, icon: <NotebookPen />, run: () => fileMenu("metadata") }] : []),
+            ...(f
+              ? [
+                  {
+                    label: single ? tr.docInfo : tr.projectInfo,
+                    icon: <NotebookPen />,
+                    run: () => fileMenu("metadata"),
+                  },
+                ]
+              : []),
             ...(f
               ? [
                   {
@@ -924,6 +1152,8 @@ function Desk({
 export default function App() {
   useLifecycle();
   const custom = useCustomFrame();
+  const macOverlay = useMacOverlay();
+  const fs = useFullscreen();
   const visits = useVisits();
   const { file, ready, load, error, notice, busy } = useStudio();
   const [raw, set] = usePref("preferences", defaults);
@@ -1008,19 +1238,27 @@ export default function App() {
   }, [pref.theme, pref.lang]);
 
   // Reveal the hidden Tauri window only after the initial theme, fonts, and document are ready (zero flash).
-  // If disk loading genuinely takes longer (>280ms), reveal smoothly onto the animated boot splash.
+  // On macOS WKWebView, requestAnimationFrame can be suspended while the window is hidden (visible: false),
+  // so every reveal path is paired with a short setTimeout fallback (and a Rust-side failsafe in lib.rs).
   useEffect(() => {
     if (!isTauri() || shownRef.current) return;
     let cancelled = false;
+    let raf1 = 0;
+    let raf2 = 0;
+    let timer = 0;
     const reveal = () => {
       if (cancelled || shownRef.current) return;
       shownRef.current = true;
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+      window.clearTimeout(timer);
       const win = getCurrentWindow();
       const dark = document.documentElement.dataset.theme === "dark";
       void win
         .setTheme(dark ? "dark" : "light")
         .catch(() => {})
         .then(() => win.show())
+        .then(() => win.unminimize().catch(() => {}))
         .then(() => {
           setRevealed(true);
           return win.setFocus();
@@ -1028,20 +1266,29 @@ export default function App() {
         .catch(() => setRevealed(true));
     };
     if (ready) {
+      timer = window.setTimeout(reveal, 160);
       const fontsReady = document.fonts
-        ? Promise.race([document.fonts.ready, new Promise((r) => window.setTimeout(r, 180))])
+        ? Promise.race([document.fonts.ready, new Promise((r) => window.setTimeout(r, 120))])
         : Promise.resolve();
       void fontsReady.then(() => {
-        if (!cancelled) requestAnimationFrame(() => requestAnimationFrame(reveal));
+        if (cancelled || shownRef.current) return;
+        window.clearTimeout(timer);
+        timer = window.setTimeout(reveal, 40);
+        raf1 = requestAnimationFrame(() => {
+          raf2 = requestAnimationFrame(reveal);
+        });
       });
       return () => {
         cancelled = true;
+        cancelAnimationFrame(raf1);
+        cancelAnimationFrame(raf2);
+        window.clearTimeout(timer);
       };
     }
-    const fallback = window.setTimeout(reveal, 280);
+    timer = window.setTimeout(reveal, 280);
     return () => {
       cancelled = true;
-      window.clearTimeout(fallback);
+      window.clearTimeout(timer);
     };
   }, [ready]);
 
@@ -1079,6 +1326,8 @@ export default function App() {
         ) : (
           <Desk
             custom={custom}
+            macOverlay={macOverlay}
+            fs={fs}
             revealed={revealed}
             visits={visits}
             pref={pref}

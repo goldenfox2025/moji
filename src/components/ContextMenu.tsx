@@ -268,6 +268,11 @@ export function ContextMenuHost({ lang }: { lang: Lang }) {
     const onDismiss = () => close();
     const onScroll = (e: Event) => {
       if (ref.current?.contains(e.target as Node)) return;
+      const el = e.target;
+      if (el instanceof Element) {
+        const { overflowY, overflowX } = getComputedStyle(el);
+        if (!/(auto|scroll|overlay)/.test(overflowY + " " + overflowX)) return;
+      }
       close();
     };
     window.addEventListener("pointerdown", onPointerDown, true);

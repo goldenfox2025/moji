@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   copyFile,
+  formatShortDateLabel,
   importText,
   newFile,
   serialize,
@@ -78,5 +79,15 @@ describe("portable manuscripts", () => {
     const validated = validateFile(f);
     expect(serialize(validated, "txt")).toBe("引用测试\n\n走向白露渡。");
     expect(serialize(validated, "md")).toBe("# 引用测试\n\n走向白露渡。");
+  });
+
+  it("includes short year in sidebar date labels across calendar years and allows empty projects", () => {
+    const ref = new Date("2027-02-10T10:00:00");
+    expect(formatShortDateLabel("2027-01-05T09:30:00", ref)).toBe("01-05");
+    expect(formatShortDateLabel("2026-12-13T19:00:00", ref)).toBe("26-12-13");
+
+    const emptyProject = { ...newFile("空项目", "novel"), chapters: [] };
+    expect(validateFile(emptyProject).chapters).toEqual([]);
+    expect(() => validateFile({ ...newFile("单篇", "essay"), chapters: [] })).toThrow();
   });
 });

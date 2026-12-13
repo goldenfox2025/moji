@@ -89,6 +89,7 @@ dialog:has(.palette) {
     sans-serif;
   --mono: "JetBrains Mono", "Cascadia Mono", Consolas, "SFMono-Regular", monospace;
   --head: var(--sans);
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
 
   /* 明亮 · 素纸 */
   --bg: #fcfcfb;
@@ -286,24 +287,27 @@ dialog:has(.palette) {
     margin-bottom: 16px;
   }
   .confirmLine {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
+    display: block;
+    line-height: 1.85;
   }
   .nameChip {
     display: inline-flex;
     align-items: center;
+    vertical-align: baseline;
     max-width: 240px;
-    padding: 2px 8px;
+    padding: 0 7px;
+    margin: 0 4px;
     border-radius: 5px;
     background: var(--selected);
     color: var(--ink);
     font-size: 13px;
-    line-height: 1.45;
+    line-height: 1.55;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .confirmLine > .nameChip:first-child {
+    margin-left: 0;
   }
   .toast {
     bottom: 48px;
@@ -316,11 +320,13 @@ dialog:has(.palette) {
     font-size: 13px;
     gap: 8px;
     z-index: 40;
-    animation: toastIn 0.16s ease-out;
+    animation: toastIn 0.2s var(--ease);
   }
   .toast .nameChip {
     background: var(--selected);
     color: var(--ink);
+    margin: 0;
+    vertical-align: middle;
   }
   .toast button:not(.icon) {
     height: 28px;
@@ -439,6 +445,7 @@ dialog:has(.palette) {
   }
   .entry {
     margin-bottom: 2px;
+    transition: background-color 0.13s ease;
   }
   .entry.dragging {
     background: var(--card);
@@ -496,6 +503,7 @@ dialog:has(.palette) {
   .manuscript {
     padding: clamp(32px, 6.2vh, 72px) 0 0;
     margin-inline: auto;
+    transition: padding-top 0.26s var(--ease);
   }
   .moji-editor {
     letter-spacing: 0.03em;
@@ -715,6 +723,7 @@ dialog:has(.palette) {
     min-width: 0;
     flex: 1;
     gap: 2px;
+    transition: padding-left 0.24s var(--ease);
   }
   .barLeft > .icon:first-child {
     margin-right: 6px;
@@ -899,7 +908,8 @@ dialog:has(.palette) {
     border: 1px solid var(--line);
     box-shadow: var(--shadow);
     user-select: none;
-    animation: popFade 0.11s ease-out;
+    transform-origin: top left;
+    animation: popFade 0.14s var(--ease);
   }
   .ctxMenu button[role="menuitem"] {
     width: auto;
@@ -1031,20 +1041,24 @@ dialog:has(.palette) {
     position: relative;
     top: 0;
     right: 0;
-    opacity: 0.35;
+    opacity: 0;
     padding: 0 12px;
+    transition: opacity 0.24s ease;
   }
   .zen .bar:has(.windowButtons) {
     padding-right: 0;
   }
-  .zen .bar:hover {
+  .zen .bar:hover,
+  .zen .bar:focus-within {
     opacity: 1;
   }
   .zen .status {
     border: 0;
-    opacity: 0.45;
+    opacity: 0;
+    transition: opacity 0.24s ease;
   }
-  .zen .status:hover {
+  .zen .status:hover,
+  .zen .status:focus-within {
     opacity: 1;
   }
 }
@@ -1058,9 +1072,21 @@ dialog:has(.palette) {
   justify-content: flex-end;
 }
 .desk {
-  --sideWidth: clamp(238px, 18.5vw, 286px);
+  --sideWidth: 256px;
+  --panelW: clamp(200px, var(--sideWidth), min(440px, calc(100vw - 420px)));
   flex-direction: row;
   position: relative;
+}
+.desk.resizingSide {
+  cursor: col-resize;
+  user-select: none;
+}
+.desk.resizingSide * {
+  cursor: col-resize !important;
+}
+.desk.resizingSide .navFrame,
+.desk.resizingSide .navFrame > .navigation {
+  transition: none !important;
 }
 .writing {
   display: flex;
@@ -1068,9 +1094,67 @@ dialog:has(.palette) {
   flex: 1;
   min-width: 0;
   height: 100%;
+  position: relative;
+}
+.navFrame {
+  width: var(--panelW);
+  flex: none;
+  min-height: 0;
+  height: 100%;
+  overflow: clip;
+  position: relative;
+  z-index: 6;
+  transition: width 0.24s var(--ease);
+}
+.navFrame.collapsed {
+  width: 0;
+  pointer-events: none;
+}
+.navFrame > .navigation {
+  width: var(--panelW);
+  height: 100%;
+  transition:
+    opacity 0.18s ease,
+    transform 0.24s var(--ease);
+}
+.navFrame.collapsed > .navigation {
+  opacity: 0;
+  transform: translateX(-10px);
+}
+.sideResizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  width: 8px;
+  z-index: 15;
+  cursor: col-resize;
+  touch-action: none;
+}
+.sideResizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity 0.16s ease 0.05s;
+}
+.sideResizer:hover::after,
+.sideResizer:focus-visible::after {
+  opacity: 0.45;
+}
+.sideResizer.active::after {
+  opacity: 0.92;
+  transition-delay: 0s;
+}
+.sideResizer:focus-visible {
+  outline: none;
 }
 .navigation {
-  width: var(--sideWidth);
+  width: var(--panelW);
   flex: none;
   min-height: 0;
   display: flex;
@@ -1107,6 +1191,16 @@ dialog:has(.palette) {
   height: 44px;
   padding: 0 2px 0 8px;
   gap: 8px;
+  transition: padding-left 0.2s var(--ease);
+}
+.desk.macOverlay:not(.isFullscreen) .brand {
+  padding-left: 70px;
+}
+.desk.macOverlay:not(.isFullscreen) .detailHead {
+  padding-left: 80px;
+}
+.desk.macOverlay:not(.isFullscreen):not(.sidebarOpen) .barLeft {
+  padding-left: 72px;
 }
 .brand img {
   width: 18px;
@@ -1226,11 +1320,13 @@ dialog:has(.palette) {
 }
 .documents .search {
   margin: 4px 2px 8px;
+  animation: findIn 0.16s var(--ease);
 }
 .docList {
   flex: 1 1 auto;
   min-height: 0;
-  overflow: auto;
+  overflow-y: auto;
+  overflow-x: hidden;
   padding: 0 0 16px;
 }
 .docRow {
@@ -1238,6 +1334,7 @@ dialog:has(.palette) {
   position: relative;
   border-radius: 6px;
   padding: 0 4px 0 24px;
+  transition: background-color 0.13s ease;
 }
 .docRow:hover,
 .docRow:has(:focus-visible) {
@@ -1262,7 +1359,7 @@ dialog:has(.palette) {
   .docRow .fold svg {
     height: 14px;
     width: 14px;
-    transition: transform 0.16s ease;
+    transition: transform 0.2s var(--ease);
   }
   .docRow .fold.open svg {
     transform: rotate(90deg);
@@ -1461,7 +1558,8 @@ dialog:has(.palette) {
   border-radius: 10px;
   box-shadow: var(--shadow);
   overflow: hidden;
-  animation: popFade 0.12s ease-out;
+  transform-origin: top left;
+  animation: popFade 0.15s var(--ease);
 }
 .slashHead {
   display: flex;
@@ -1564,6 +1662,28 @@ dialog:has(.palette) {
 }
 
 /* Tree Chapters */
+.treeCollapse {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 0.2s var(--ease),
+    opacity 0.16s ease;
+}
+.treeCollapse.open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.treeCollapseInner {
+  overflow: clip;
+  min-height: 0;
+  min-width: 0;
+}
+.treeCollapse.open.settled > .treeCollapseInner {
+  overflow: visible;
+}
+.navigation .pane.treeChildren,
 .treeChildren {
   position: relative;
   padding: 2px 0 4px 26px;
@@ -1608,6 +1728,7 @@ dialog:has(.palette) {
   font-weight: 400;
   color: var(--sub);
   font-size: 13px;
+  min-width: 0;
 }
 .treeChildren .chapterNo {
   font: 11.5px/1 var(--mono);
@@ -1627,6 +1748,15 @@ dialog:has(.palette) {
 }
 .previewChapters .entry:hover {
   background: var(--hover);
+}
+.treeEmpty {
+  height: 30px;
+  display: flex;
+  align-items: center;
+  padding: 0 12px 0 20px;
+  font-size: 12.5px;
+  color: var(--muted);
+  opacity: 0.75;
 }
 
 /* Single Clean Sidebar Footer */
@@ -1659,6 +1789,7 @@ dialog:has(.palette) {
   padding-inline: 10px;
   gap: 4px;
   border-bottom: 1px solid var(--line);
+  transition: padding-left 0.2s var(--ease);
 }
 .detailHead button:not(.icon) {
   padding: 5px 10px;
@@ -1671,6 +1802,7 @@ dialog:has(.palette) {
 }
 .navigation .detailed {
   padding-top: 4px;
+  animation: panelIn 0.18s var(--ease);
 }
 .navigation .detailed .search {
   margin-top: 6px;
@@ -1776,7 +1908,7 @@ dialog.wide:has(.prefs) {
   border-radius: 99px;
   background: #ffffff;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
-  transition: transform 0.18s ease;
+  transition: transform 0.2s var(--ease);
 }
 .opt input.switch[type="checkbox"]:checked {
   background: var(--accent);
@@ -1842,6 +1974,7 @@ dialog.wide:has(.prefs) {
   border-radius: 9px;
   box-shadow: var(--shadow);
   gap: 5px;
+  animation: findIn 0.18s var(--ease);
 }
 .find input {
   background: var(--bg);
@@ -1889,6 +2022,7 @@ dialog.wide:has(.prefs) {
   align-items: center;
   justify-content: center;
   padding: clamp(28px, 6vh, 64px) clamp(24px, 5vw, 64px);
+  animation: homeIn 0.2s var(--ease);
 }
 .homeInner {
   width: 100%;
@@ -1897,6 +2031,14 @@ dialog.wide:has(.prefs) {
   display: flex;
   flex-direction: column;
   gap: 24px;
+}
+.projectActions {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.homeMark svg {
+  width: 19px;
+  height: 19px;
+  color: var(--muted);
 }
 .homeHead {
   display: flex;
@@ -1947,6 +2089,9 @@ dialog.wide:has(.prefs) {
   border: 1px solid var(--line);
   color: var(--ink);
   position: relative;
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease;
 }
 .homeAction:hover {
   background: var(--hover);
@@ -2033,7 +2178,7 @@ dialog.wide:has(.prefs) {
   align-items: center;
   font: 11.5px/1 var(--mono);
   color: var(--muted);
-  width: 38px;
+  min-width: 38px;
   flex-shrink: 0;
 }
 .homeRow .homeNo svg {
@@ -2179,17 +2324,75 @@ dialog.wide:has(.prefs) {
 @keyframes popFade {
   from {
     opacity: 0;
-    transform: translateY(-2px);
+    transform: translateY(-4px) scale(0.985);
   }
   to {
     opacity: 1;
     transform: none;
   }
 }
+@keyframes popUp {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes dialogIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes findIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes panelIn {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes homeIn {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes scrimIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
 @keyframes toastIn {
   from {
     opacity: 0;
-    transform: translate(-50%, 6px);
+    transform: translate(-50%, 10px) scale(0.97);
   }
   to {
     opacity: 1;
@@ -2199,11 +2402,23 @@ dialog.wide:has(.prefs) {
 .spin {
   animation: spin 0.9s linear infinite;
 }
-dialog[open],
+dialog[open] {
+  animation: dialogIn 0.2s var(--ease);
+}
+dialog[open]::backdrop {
+  animation: scrimIn 0.18s ease-out;
+}
+dialog[open]:has(.palette) {
+  animation: popFade 0.16s var(--ease);
+}
 .bar .menu,
-.bar .formatBar,
+.bar .formatBar {
+  transform-origin: top right;
+  animation: popFade 0.15s var(--ease);
+}
 .selectionBubble {
-  animation: popFade 0.14s ease-out;
+  transform-origin: bottom center;
+  animation: popUp 0.14s var(--ease);
 }
 ::-webkit-scrollbar {
   width: 7px;
@@ -2222,17 +2437,37 @@ dialog[open],
 }
 
 @media (max-width: 1099px) {
-  .navigation {
+  .desk > .navigation {
     position: absolute;
     left: 0;
     top: 0;
     bottom: 0;
-    width: 268px;
+    width: min(276px, calc(100vw - 48px));
     z-index: 7;
+    box-shadow: var(--shadow);
+    transform: translateX(-100%);
+    opacity: 0.5;
+    pointer-events: none;
+    transition:
+      transform 0.24s var(--ease),
+      opacity 0.18s ease;
+  }
+  .desk > .navigation.drawerOpen {
+    transform: none;
+    opacity: 1;
+    pointer-events: auto;
   }
   .desk > .scrim {
     z-index: 6;
-    background: rgba(0, 0, 0, 0.32) !important;
+    background: rgba(0, 0, 0, 0.34) !important;
+    backdrop-filter: blur(2px);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease;
+  }
+  .desk > .scrim.drawerOpen {
+    opacity: 1;
+    pointer-events: auto;
   }
 }
 @media (max-width: 850px) {

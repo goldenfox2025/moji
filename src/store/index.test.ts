@@ -71,20 +71,25 @@ it("maintains independent reading and timeline order and remembers per-chapter p
   expect([a2.cursor, b2.cursor]).toEqual([5, 7]);
   expect(state().active).toBe(b.id);
 });
-it("saves before splitting or deleting chapters, preserves the last chapter", async () => {
+it("saves before splitting or deleting chapters and allows emptying a project with undo", async () => {
   const f = newFile("稿", "novel");
   await state().create(f);
   state().change(state().active, { content: toDoc("前后") });
   expect(state().split(2)).toBe(true);
   const saved = state().file!.chapters[1];
   state().cut(saved.id);
-  state().cut(state().active);
   expect(state().file!.chapters).toHaveLength(1);
+  // Deleting the last entry in a project keeps the project empty (undoable)
+  const first = state().file!.chapters[0];
+  state().cut(first.id);
+  expect(state().file!.chapters).toHaveLength(0);
+  expect(state().active).toBe("");
+  state().restoreChapter(first);
   state().restoreChapter(saved);
   await state().save(true);
   const versions = await disk.loadHistory(f.project.id);
-  expect(versions.map((v) => v.label)).toEqual(["删除章节前", "分章前"]);
-  expect(versions[1].file.chapters[0].content).toContain("前后");
+  expect(versions.map((v) => v.label)).toEqual(["删除章节前", "删除章节前", "分章前"]);
+  expect(versions[2].file.chapters[0].content).toContain("前后");
   expect(state().active).toBe(saved.id);
 });
 it("recovers an unindexed book without duplicating it, keeps the newest 12 backups", async () => {

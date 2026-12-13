@@ -107,6 +107,7 @@ export const defaults = {
   autoPair: true,
   focusBlock: false,
   typewriter: false,
+  zenFullscreen: false,
   standaloneLabelMode: "time" as LabelMode,
 };
 export type Pref = typeof defaults;
@@ -261,6 +262,15 @@ export function Settings({ p, set, close }: SettingsProps) {
                 className="switch"
                 checked={p.typewriter}
                 onChange={() => set({ ...p, typewriter: !p.typewriter })}
+              />
+            </label>
+            <label className="opt">
+              {tr.zenFullscreen}
+              <input
+                type="checkbox"
+                className="switch"
+                checked={p.zenFullscreen}
+                onChange={() => set({ ...p, zenFullscreen: !p.zenFullscreen })}
               />
             </label>
           </div>
