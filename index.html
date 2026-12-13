@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" href="/studio.svg" type="image/svg+xml" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>墨迹 Moji</title>
+    <style>
+      html,
+      body,
+      #root {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+      }
+      body {
+        background: inherit;
+      }
+    </style>
+    <script>
+      (() => {
+        try {
+          const raw = JSON.parse(localStorage.getItem("moji:preferences") || "{}");
+          const pref = raw && raw.theme ? raw.theme : "dark";
+          const theme =
+            pref === "system"
+              ? matchMedia("(prefers-color-scheme:dark)").matches
+                ? "dark"
+                : "light"
+              : pref === "warm" || pref === "light" || pref === "dark"
+                ? pref
+                : "dark";
+          const lang = raw && raw.lang === "en" ? "en" : "zh-CN";
+          const bg = theme === "dark" ? "#1a1b1d" : theme === "warm" ? "#f8f5ee" : "#fcfcfb";
+          document.documentElement.lang = lang;
+          document.documentElement.dataset.theme = theme;
+          document.documentElement.style.backgroundColor = bg;
+        } catch {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
