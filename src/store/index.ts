@@ -43,6 +43,7 @@ interface State {
   change: (id: string, patch: Partial<Chapter>) => void;
   select: (id: string) => void;
   position: (id: string, offset: number) => void;
+  scroll: (id: string, top: number) => void;
   add: () => void;
   split: (offset: number) => boolean;
   flushBrowser: () => boolean;
@@ -51,6 +52,7 @@ interface State {
   restoreChapter: (chapter: Chapter) => void;
   move: (id: string, to: number, timeline: boolean) => void;
   save: (force?: boolean) => Promise<boolean>;
+  saveView: () => Promise<void>;
   checkpoint: () => Promise<void>;
   leave: (next?: ProjectFile, persistNext?: boolean) => Promise<boolean>;
   notify: (msg: string) => void;
@@ -105,10 +107,28 @@ function recordSession(lib: LibraryData, file: ProjectFile, s: Session): Library
 const order = (arr: Chapter[]) => arr.map((c, i) => (c.sortOrder === i ? c : { ...c, sortOrder: i }));
 export const useStudio = create<State>((set, get) => {
   let dirty = false;
+  let viewDirty = false;
+  let viewTimer: ReturnType<typeof setTimeout> | null = null;
   let baseline: ProjectFile | null = null;
   let cursors = new Map<string, number>();
+  let scrolls = new Map<string, number>();
+  function clearViewTimer() {
+    if (viewTimer !== null) {
+      clearTimeout(viewTimer);
+      viewTimer = null;
+    }
+  }
+  function markViewDirty() {
+    viewDirty = true;
+    clearViewTimer();
+    viewTimer = setTimeout(() => {
+      viewTimer = null;
+      void get().saveView();
+    }, 550);
+  }
   function changed(file: ProjectFile) {
     dirty = true;
+    clearViewTimer();
     set({ file: { ...file, project: { ...file.project, updatedAt: now() } }, saveState: "unsaved" });
   }
   function protectRevision(file: ProjectFile, label: string) {
@@ -153,11 +173,22 @@ export const useStudio = create<State>((set, get) => {
       "";
     const path = await disk.projectPath(file.project.id);
     cursors = new Map(file.chapters.map((c) => [c.id, c.cursor ?? 1]));
-    if (active && file.lastEditingPosition?.chapterId === active)
+    scrolls = new Map();
+    for (const c of file.chapters) {
+      if (typeof c.scroll === "number" && Number.isFinite(c.scroll)) scrolls.set(c.id, Math.max(0, Math.round(c.scroll)));
+    }
+    if (active && file.lastEditingPosition?.chapterId === active) {
       cursors.set(active, file.lastEditingPosition.cursorPosition);
-    baseline = get().library.projects.some((p) => p.id === file.project.id) ? file : null;
+      if (typeof file.lastEditingPosition.scrollTop === "number" && Number.isFinite(file.lastEditingPosition.scrollTop))
+        scrolls.set(active, Math.max(0, Math.round(file.lastEditingPosition.scrollTop)));
+    }
+    const lib = get().library.projects;
+    const inLibrary = lib.some((p) => p.id === file.project.id);
+    baseline = inLibrary ? file : null;
     lastBackup = 0;
     dirty = false;
+    viewDirty = false;
+    clearViewTimer();
     set({
       file,
       active,
@@ -166,6 +197,7 @@ export const useStudio = create<State>((set, get) => {
       saveState: "saved",
       notice: "",
     });
+    if (inLibrary && lib.find((p) => !p.deletedAt)?.id !== file.project.id) markViewDirty();
   }
   function capture(file: ProjectFile): ProjectFile {
     const { active } = get();
@@ -173,10 +205,17 @@ export const useStudio = create<State>((set, get) => {
       ...file,
       chapters: file.chapters.map((c) => {
         const cursor = cursors.get(c.id) ?? 1;
-        return (c.cursor ?? 1) === cursor ? c : { ...c, cursor };
+        const hasScroll = scrolls.has(c.id);
+        const scroll = hasScroll ? scrolls.get(c.id) : c.scroll;
+        if ((c.cursor ?? 1) === cursor && c.scroll === scroll) return c;
+        return { ...c, cursor, ...(scroll !== undefined ? { scroll } : {}) };
       }),
       lastEditingPosition: active
-        ? { chapterId: active, cursorPosition: cursors.get(active) ?? 1 }
+        ? {
+            chapterId: active,
+            cursorPosition: cursors.get(active) ?? 1,
+            ...(scrolls.has(active) ? { scrollTop: scrolls.get(active) } : {}),
+          }
         : undefined,
     };
   }
@@ -230,12 +269,20 @@ export const useStudio = create<State>((set, get) => {
       return get().file?.project.id === next.project.id;
     },
     open: async (id, chapter) => {
-      if (get().busy || get().file?.project.id === id) return;
+      if (get().busy) return;
+      if (get().file?.project.id === id) {
+        if (chapter) get().select(chapter);
+        return;
+      }
       try {
         const next = await disk.loadProjectFile(id);
         const requested = chapter && next.chapters.find((c) => c.id === chapter);
         if (requested)
-          next.lastEditingPosition = { chapterId: requested.id, cursorPosition: requested.cursor ?? 1 };
+          next.lastEditingPosition = {
+            chapterId: requested.id,
+            cursorPosition: requested.cursor ?? 1,
+            ...(typeof requested.scroll === "number" ? { scrollTop: requested.scroll } : {}),
+          };
         if (get().file) await get().leave(next);
         else await protect(() => start(next));
       } catch (e) {
@@ -383,12 +430,21 @@ export const useStudio = create<State>((set, get) => {
       changed({ ...file, chapters: file.chapters.map((x) => (x.id === id ? c : x)) });
     },
     position: (id, n) => {
+      if (cursors.get(id) === n) return;
       cursors.set(id, n);
+      if (get().file && !untouched()) markViewDirty();
+    },
+    scroll: (id, top) => {
+      const rounded = Math.max(0, Math.round(top));
+      if (scrolls.get(id) === rounded) return;
+      scrolls.set(id, rounded);
+      if (get().file && !untouched()) markViewDirty();
     },
     select: (id) => {
       const { file, active } = get();
       if (!file || active === id || !file.chapters.some((c) => c.id === id)) return;
       set({ active: id, file: capture(file) });
+      if (!untouched()) markViewDirty();
     },
     add: () => {
       const { file } = get();
@@ -396,6 +452,8 @@ export const useStudio = create<State>((set, get) => {
       const ch = newChapter(file.project.id, file.chapters.length, "");
       ch.timelineOrder = Math.max(-1, ...file.chapters.map((c) => c.timelineOrder)) + 1;
       const captured = separate(capture(file));
+      cursors.set(ch.id, 1);
+      scrolls.set(ch.id, 0);
       changed({ ...captured, chapters: [...captured.chapters, ch] });
       set({ active: ch.id });
     },
@@ -421,6 +479,8 @@ export const useStudio = create<State>((set, get) => {
         next,
       );
       cursors.set(ch.id, offset);
+      cursors.set(next.id, 1);
+      scrolls.set(next.id, 0);
       changed({ ...captured, chapters: order(captured.chapters) });
       set({ active: next.id });
       return true;
@@ -483,6 +543,7 @@ export const useStudio = create<State>((set, get) => {
       serialize(async () => {
         const { file, library } = get();
         if (!file || (!dirty && !force)) return true;
+        clearViewTimer();
         const payload = capture(file);
         set({ saveState: "saving" });
         try {
@@ -500,6 +561,7 @@ export const useStudio = create<State>((set, get) => {
           baseline = payload;
           // Do not replace the live document with an earlier, slower disk write.
           dirty = get().file?.project !== file.project;
+          if (!dirty) viewDirty = false;
           set({ library: updated, saveState: dirty ? "unsaved" : "saved", error: "" });
           return true;
         } catch (e) {
@@ -508,6 +570,32 @@ export const useStudio = create<State>((set, get) => {
             error: t().saveFailedDetail(message(e)),
           });
           return false;
+        }
+      }),
+    saveView: () =>
+      serialize(async () => {
+        const { file, library } = get();
+        if (
+          !file ||
+          untouched() ||
+          dirty ||
+          !viewDirty ||
+          !library.projects.some((p) => p.id === file.project.id && !p.deletedAt)
+        )
+          return;
+        clearViewTimer();
+        const payload = capture(file);
+        try {
+          await disk.saveProjectFile(payload);
+          const updated = withSummary(get().library, payload);
+          await disk.saveLibraryData(updated);
+          if (get().file?.project === file.project) {
+            baseline = payload;
+            viewDirty = false;
+            set({ library: updated });
+          }
+        } catch {
+          /* Ignore silent view-position write errors; next edit/leave will retry. */
         }
       }),
     checkpoint: async () => {
@@ -523,6 +611,7 @@ export const useStudio = create<State>((set, get) => {
     },
     leave: async (next, persistNext = false) => {
       if (get().busy) return false;
+      clearViewTimer();
       set({ busy: true });
       try {
         const persist = async (lib: LibraryData) => {

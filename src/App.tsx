@@ -87,10 +87,16 @@ function useLifecycle() {
   useEffect(() => {
     const save = () => {
       const s = useStudio.getState();
-      if (s.file && !s.busy && s.saveState === "unsaved") void s.save();
+      if (!s.file || s.busy) return;
+      if (s.saveState === "unsaved") void s.save();
+      else void s.saveView();
+    };
+    const onHidden = () => {
+      if (document.visibilityState === "hidden") save();
     };
     const id = setInterval(save, 6500);
     window.addEventListener("blur", save);
+    document.addEventListener("visibilitychange", onHidden);
     const exit = (e: BeforeUnloadEvent) => {
       const s = useStudio.getState();
       if (!isTauri() && s.file && !s.flushBrowser()) {
@@ -120,6 +126,7 @@ function useLifecycle() {
     return () => {
       clearInterval(id);
       window.removeEventListener("blur", save);
+      document.removeEventListener("visibilitychange", onHidden);
       window.removeEventListener("beforeunload", exit);
       window.removeEventListener("keydown", guardReload);
       void unsub?.then((fn) => fn());
@@ -288,11 +295,13 @@ function Desk({
   };
   const go = useCallback(
     (id: string, q?: string) => {
+      const same = useStudio.getState().active === id;
       select(id);
       setDrawerOpen(false);
       search(q ?? null);
+      if (same && !q && ed && !ed.isDestroyed) ed.view.focus();
     },
-    [select],
+    [select, ed],
   );
   const newDraft = async () => {
     setDrawerOpen(false);

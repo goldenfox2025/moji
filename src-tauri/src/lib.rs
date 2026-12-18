@@ -1,10 +1,17 @@
 use tauri::Manager;
 
-fn reveal_main_window(app: &tauri::AppHandle) {
+fn focus_existing_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn reopen_main_window(app: &tauri::AppHandle) {
+    if app.get_webview_window("main").is_some() {
+        focus_existing_window(app);
     } else if let Some(config) = app.config().app.windows.first() {
         if let Ok(window) =
             tauri::WebviewWindowBuilder::from_config(app, config).and_then(|b| b.build())
@@ -20,7 +27,9 @@ pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
-        reveal_main_window(app);
+        // Never build a new WebView window synchronously inside single-instance WM_COPYDATA:
+        // if two instances launch simultaneously before "main" finishes creating, building here deadlocks WebView2.
+        focus_existing_window(app);
     }));
     let app = builder
         .setup(|app| {
@@ -54,7 +63,7 @@ pub fn run() {
         } = _event
         {
             if !has_visible_windows {
-                reveal_main_window(_app_handle);
+                reopen_main_window(_app_handle);
             }
         }
     });

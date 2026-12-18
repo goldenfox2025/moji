@@ -176,3 +176,40 @@ it("leaves empty library on Home (file null) and createDoc persists standalone d
   await state().createDoc();
   expect(state().library.projects).toHaveLength(2);
 });
+it("persists per-chapter scroll and cursor positions silently via saveView without bumping updatedAt", async () => {
+  expect(await state().createProject("长文")).toBe(true);
+  const projectId = state().file!.project.id;
+  const ch1 = state().file!.chapters[0].id;
+  state().add();
+  const ch2 = state().file!.chapters[1].id;
+  await state().save(true);
+  const updatedBefore = state().file!.project.updatedAt;
+
+  // Scroll ch2 and switch back to ch1, scroll ch1, flush silently via saveView
+  state().position(ch2, 12);
+  state().scroll(ch2, 920);
+  state().select(ch1);
+  state().scroll(ch1, 460);
+  await state().saveView();
+
+  expect(state().saveState).toBe("saved");
+  const onDisk = await disk.loadProjectFile(projectId);
+  expect(onDisk.project.updatedAt).toBe(updatedBefore);
+  expect(onDisk.lastEditingPosition).toEqual({
+    chapterId: ch1,
+    cursorPosition: 1,
+    scrollTop: 460,
+  });
+  expect(onDisk.chapters.find((c) => c.id === ch1)?.scroll).toBe(460);
+  expect(onDisk.chapters.find((c) => c.id === ch2)?.scroll).toBe(920);
+
+  // Leave and open ch2 directly -> restores ch2's own saved scrollTop & cursor
+  await state().leave();
+  await state().open(projectId, ch2);
+  expect(state().active).toBe(ch2);
+  expect(state().file!.lastEditingPosition).toEqual({
+    chapterId: ch2,
+    cursorPosition: 12,
+    scrollTop: 920,
+  });
+});

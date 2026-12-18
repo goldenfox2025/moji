@@ -193,6 +193,7 @@ export function validateFile(raw: ProjectFile): ProjectFile {
         timelineLabel: c.timelineLabel ?? "",
         sortOrder: c.sortOrder ?? i,
         timelineOrder: c.timelineOrder ?? i,
+        ...(c.scroll != null ? { scroll: Math.max(0, Math.round(c.scroll)) } : {}),
         starred: c.starred ? true : undefined,
       };
     })
@@ -204,11 +205,19 @@ export function validateFile(raw: ProjectFile): ProjectFile {
     chapters.some(
       (ch) =>
         (ch.notes != null && typeof ch.notes !== "string") ||
-        (ch.cursor != null && !Number.isInteger(ch.cursor)),
+        (ch.cursor != null && !Number.isInteger(ch.cursor)) ||
+        (ch.scroll != null && (typeof ch.scroll !== "number" || !Number.isFinite(ch.scroll) || ch.scroll < 0)),
     )
   )
     throw new Error(tr.invalidChapterNotes);
-  if (raw.lastEditingPosition && !Number.isInteger(raw.lastEditingPosition.cursorPosition))
+  if (
+    raw.lastEditingPosition &&
+    (!Number.isInteger(raw.lastEditingPosition.cursorPosition) ||
+      (raw.lastEditingPosition.scrollTop != null &&
+        (typeof raw.lastEditingPosition.scrollTop !== "number" ||
+          !Number.isFinite(raw.lastEditingPosition.scrollTop) ||
+          raw.lastEditingPosition.scrollTop < 0)))
+  )
     throw new Error(tr.invalidPosition);
   if (
     project.notes != null &&
@@ -229,6 +238,17 @@ export function validateFile(raw: ProjectFile): ProjectFile {
       labelMode: project.labelMode === "time" ? "time" : undefined,
     },
     chapters,
+    ...(raw.lastEditingPosition
+      ? {
+          lastEditingPosition: {
+            chapterId: raw.lastEditingPosition.chapterId,
+            cursorPosition: raw.lastEditingPosition.cursorPosition,
+            ...(raw.lastEditingPosition.scrollTop != null
+              ? { scrollTop: Math.max(0, Math.round(raw.lastEditingPosition.scrollTop)) }
+              : {}),
+          },
+        }
+      : {}),
   };
 }
 export function copyFile(original: ProjectFile, name = original.project.name): ProjectFile {

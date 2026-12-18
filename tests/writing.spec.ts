@@ -684,3 +684,80 @@ test("deleting the only entry keeps the project empty (undoable & persisted), an
   await expect(p.locator(".commandResults")).toContainText("进入全屏");
   await p.keyboard.press("Escape");
 });
+
+test("reopening any document or chapter restores the exact last viewed or edited position", async ({
+  page: p,
+}) => {
+  const longText = (prefix: string) =>
+    Array.from({ length: 55 }, (_, i) => `${prefix}第${i + 1}段：海风吹过灯塔与旧码头，远处汽笛低鸣。`).join(
+      "\n",
+    );
+  const upload = (name: string, text: string) =>
+    p.locator("#importFile").setInputFiles({
+      name,
+      mimeType: "text/plain",
+      buffer: Buffer.from(text),
+    });
+
+  // Import a long 2-chapter project
+  await upload("远航.txt", `第一章 启程\n${longText("一·")}\n第二章 归港\n${longText("二·")}`);
+  await button(p, "导入并打开").click();
+  await expect(body(p)).toContainText("一·第55段");
+
+  // Wait 2 frames for initial restore guard to clear, then scroll Ch 1 purely for reading (no click/edit)
+  await p.waitForTimeout(120);
+  const ch1Target = await p.evaluate(() => {
+    const box = document.querySelector<HTMLElement>(".paperScroll")!;
+    const target = Math.min(720, Math.floor((box.scrollHeight - box.clientHeight) * 0.55));
+    box.scrollTop = target;
+    return target;
+  });
+  expect(ch1Target).toBeGreaterThan(250);
+  await p.waitForTimeout(120);
+
+  // Switch to Ch 2, scroll near the bottom, click & edit a word there
+  await p.locator(".treeChildren .chapter").nth(1).click();
+  await expect(body(p)).toContainText("二·第55段");
+  await p.waitForTimeout(120);
+  await body(p).focus();
+  await p.keyboard.press("Control+End");
+  await p.keyboard.insertText("尾声。");
+  await p.waitForTimeout(120);
+  const ch2Scroll = await p.evaluate(() => Math.round(document.querySelector(".paperScroll")!.scrollTop));
+  expect(ch2Scroll).toBeGreaterThan(300);
+
+  // Switch back to Ch 1 -> exact read-only scroll position is restored (not reset to 0)
+  await p.locator(".treeChildren .chapter").nth(0).click();
+  await expect(body(p)).toContainText("一·第1段");
+  await expect
+    .poll(async () => Math.round(await p.evaluate(() => document.querySelector(".paperScroll")!.scrollTop)))
+    .toBeGreaterThanOrEqual(ch1Target - 8);
+  await expect
+    .poll(async () => Math.round(await p.evaluate(() => document.querySelector(".paperScroll")!.scrollTop)))
+    .toBeLessThanOrEqual(ch1Target + 8);
+
+  // Create another doc, then return via Home -> restores Ch 1 at its exact read position
+  await p.keyboard.press("Control+n");
+  await write(p, "临时便签");
+  await button(p, "主页").click();
+  await p.locator(".homeRow").filter({ hasText: "远航" }).click();
+  await expect(body(p)).toContainText("一·第1段");
+  await expect
+    .poll(async () => Math.round(await p.evaluate(() => document.querySelector(".paperScroll")!.scrollTop)))
+    .toBeGreaterThanOrEqual(ch1Target - 8);
+
+  // Reload the app while purely viewing Ch 1 -> persists & restores exact scroll without editing
+  await p.waitForTimeout(700);
+  await p.reload();
+  await expect(body(p)).toContainText("一·第1段");
+  await expect
+    .poll(async () => Math.round(await p.evaluate(() => document.querySelector(".paperScroll")!.scrollTop)))
+    .toBeGreaterThanOrEqual(ch1Target - 8);
+
+  // Switch to Ch 2 after reload -> Ch 2's own bottom edit scroll position also persisted across reload
+  await p.locator(".treeChildren .chapter").nth(1).click();
+  await expect(body(p)).toContainText("尾声。");
+  await expect
+    .poll(async () => Math.round(await p.evaluate(() => document.querySelector(".paperScroll")!.scrollTop)))
+    .toBeGreaterThanOrEqual(ch2Scroll - 24);
+});

@@ -499,7 +499,7 @@ export function Editor({
   onSetStandaloneLabelMode?: (mode: LabelMode) => void;
 }) {
   const tr = t(p.lang);
-  const { file, edit, change, position } = useStudio();
+  const { file, edit, change, position, scroll } = useStudio();
   const single = file!.project.kind === "essay";
   const timeMode = single ? p.standaloneLabelMode === "time" : file!.project.labelMode === "time";
   const title = single ? file!.project.name : c.title;
@@ -514,6 +514,10 @@ export function Editor({
   changeRef.current = change;
   const positionRef = useRef(position);
   positionRef.current = position;
+  const scrollPosRef = useRef(scroll);
+  scrollPosRef.current = scroll;
+  const restoringRef = useRef(false);
+  const applyingScrollRef = useRef(false);
   const searchRef = useRef(search);
   searchRef.current = search;
   const placeholderRef = useRef(tr.editorPlaceholder);
@@ -674,12 +678,18 @@ export function Editor({
     },
     onUpdate: ({ editor }) => {
       changeRef.current(chapterIdRef.current, { content: JSON.stringify(editor.getJSON()) });
+      positionRef.current(chapterIdRef.current, editor.state.selection.from);
+      if (scrollRef.current && !applyingScrollRef.current)
+        scrollPosRef.current(chapterIdRef.current, scrollRef.current.scrollTop);
       typingRef.current?.();
       centerCursor(editor);
       refreshSlash(editor);
     },
     onSelectionUpdate: ({ editor }) => {
+      if (restoringRef.current) return;
       positionRef.current(chapterIdRef.current, editor.state.selection.from);
+      if (scrollRef.current && !applyingScrollRef.current)
+        scrollPosRef.current(chapterIdRef.current, scrollRef.current.scrollTop);
       centerCursor(editor);
       refreshSlash(editor);
     },
@@ -716,32 +726,69 @@ export function Editor({
   }, [ed, ready]);
 
   // Synchronously swap ProseMirror EditorState BEFORE paint when switching project or chapter.
-  // Keeps the editor DOM alive -> zero blank frame, fresh per-chapter undo history, exact cursor restore.
+  // Keeps the editor DOM alive -> zero blank frame, fresh per-chapter undo history, exact cursor & scroll restore.
   useLayoutEffect(() => {
     if (!ed || ed.isDestroyed) return;
     chapterIdRef.current = c.id;
+    const live = useStudio.getState().file ?? file!;
+    const liveCh = live.chapters.find((x) => x.id === c.id) ?? c;
     const saved =
-      file!.lastEditingPosition?.chapterId === c.id ? file!.lastEditingPosition.cursorPosition : c.cursor;
+      live.lastEditingPosition?.chapterId === c.id
+        ? live.lastEditingPosition.cursorPosition
+        : liveCh.cursor;
+    const savedScroll =
+      live.lastEditingPosition?.chapterId === c.id &&
+      typeof live.lastEditingPosition.scrollTop === "number"
+        ? live.lastEditingPosition.scrollTop
+        : typeof liveCh.scroll === "number"
+          ? liveCh.scroll
+          : undefined;
     const prev = syncedRef.current;
 
-    const scrollIfOffscreen = (pos: number) => {
-      if (ed.isDestroyed || pos <= 1 || searchRef.current) return;
-      const box = scrollRef.current;
-      if (!box) return;
+    let cancelled = false;
+    let userInteracted = false;
+    let raf1 = 0;
+    let raf2 = 0;
+    let clearGuardRaf = 0;
+    const box = scrollRef.current;
+
+    const cancelRestore = () => {
+      userInteracted = true;
+      applyingScrollRef.current = false;
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+      cancelAnimationFrame(clearGuardRaf);
+    };
+
+    const applyScroll = (top: number) => {
+      if (!box || cancelled || userInteracted || searchRef.current) return;
+      const clamped = Math.max(0, Math.round(top));
+      applyingScrollRef.current = true;
+      box.scrollTop = clamped;
+      cancelAnimationFrame(clearGuardRaf);
+      clearGuardRaf = requestAnimationFrame(() => {
+        applyingScrollRef.current = false;
+      });
+    };
+
+    const scrollCursorIntoView = (pos: number) => {
+      if (ed.isDestroyed || cancelled || userInteracted || pos <= 1 || searchRef.current || !box) return;
       try {
         const coords = ed.view.coordsAtPos(pos);
         const rect = box.getBoundingClientRect();
         if (coords.bottom > rect.bottom - 36 || coords.top < rect.top + 20) {
-          ed.view.dispatch(ed.state.tr.scrollIntoView());
+          applyScroll(box.scrollTop + (coords.top - rect.top) - rect.height * 0.36);
         }
       } catch {
         /* Ignore transient coordinate errors */
       }
     };
 
+    restoringRef.current = true;
+    let target = 1;
     if (prev.ed === ed && prev.key !== null && prev.key !== docKey) {
       const doc = ed.schema.nodeFromJSON(JSON.parse(c.content));
-      const target = Math.min(doc.content.size, Math.max(1, saved || 1));
+      target = Math.min(doc.content.size, Math.max(1, saved || 1));
       const nextState = EditorState.create({
         doc,
         selection: Selection.near(doc.resolve(target)),
@@ -752,22 +799,61 @@ export function Editor({
       ed.emit("selectionUpdate", { editor: ed, transaction: nextState.tr });
       dismissedAtRef.current = null;
       setSlash(null);
-      if (scrollRef.current) scrollRef.current.scrollTop = 0;
-      if (!searchRef.current) ed.commands.focus(undefined, { scrollIntoView: false });
-      const id = requestAnimationFrame(() => scrollIfOffscreen(target));
-      syncedRef.current = { ed, key: docKey };
-      return () => cancelAnimationFrame(id);
+    } else {
+      target = Math.min(ed.state.doc.content.size, Math.max(1, saved || 1));
+      const selection = Selection.near(ed.state.doc.resolve(target));
+      ed.view.dispatch(ed.state.tr.setSelection(selection));
+    }
+    syncedRef.current = { ed, key: docKey };
+
+    const focusWithoutScroll = () => {
+      if (ed.isDestroyed || cancelled || searchRef.current || document.querySelector("dialog[open]")) return;
+      ed.view.focus();
+    };
+    focusWithoutScroll();
+    restoringRef.current = false;
+
+    if (box) {
+      box.addEventListener("wheel", cancelRestore, { passive: true });
+      box.addEventListener("pointerdown", cancelRestore, { passive: true });
+      box.addEventListener("touchstart", cancelRestore, { passive: true });
+    }
+    window.addEventListener("keydown", cancelRestore, { passive: true });
+
+    if (!searchRef.current) {
+      if (savedScroll !== undefined) {
+        applyScroll(savedScroll);
+        raf1 = requestAnimationFrame(() => {
+          if (!ed.isDestroyed && !ed.view.hasFocus()) focusWithoutScroll();
+          applyScroll(savedScroll);
+          if (document.fonts && document.fonts.status !== "loaded") {
+            void document.fonts.ready.then(() => {
+              raf2 = requestAnimationFrame(() => applyScroll(savedScroll));
+            });
+          }
+        });
+      } else {
+        applyScroll(0);
+        raf1 = requestAnimationFrame(() => {
+          if (!ed.isDestroyed && !ed.view.hasFocus()) focusWithoutScroll();
+          if (target > 1) scrollCursorIntoView(target);
+        });
+      }
     }
 
-    // Initial mount cursor restore
-    syncedRef.current = { ed, key: docKey };
-    const target = Math.min(ed.state.doc.content.size, Math.max(1, saved || 1));
-    const selection = Selection.near(ed.state.doc.resolve(target));
-    ed.view.dispatch(ed.state.tr.setSelection(selection));
-    if (scrollRef.current) scrollRef.current.scrollTop = 0;
-    if (!searchRef.current) ed.commands.focus(undefined, { scrollIntoView: false });
-    const id = requestAnimationFrame(() => scrollIfOffscreen(target));
-    return () => cancelAnimationFrame(id);
+    return () => {
+      cancelled = true;
+      applyingScrollRef.current = false;
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+      cancelAnimationFrame(clearGuardRaf);
+      if (box) {
+        box.removeEventListener("wheel", cancelRestore);
+        box.removeEventListener("pointerdown", cancelRestore);
+        box.removeEventListener("touchstart", cancelRestore);
+      }
+      window.removeEventListener("keydown", cancelRestore);
+    };
   }, [ed, docKey]);
 
   // Refresh aria-label & placeholder immediately only when UI language actually changes.
@@ -926,6 +1012,10 @@ export function Editor({
       <div
         ref={scrollRef}
         className="paperScroll"
+        onScroll={(e) => {
+          if (restoringRef.current || applyingScrollRef.current) return;
+          scrollPosRef.current(chapterIdRef.current, e.currentTarget.scrollTop);
+        }}
         onContextMenu={openEditorContextMenu}
         onMouseDown={(e) => {
           if (e.target === e.currentTarget) ed?.commands.focus();

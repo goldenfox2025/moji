@@ -29,6 +29,7 @@ export interface Chapter {
   notes?: string;
   sortOrder: number;
   cursor?: number;
+  scroll?: number;
   starred?: boolean;
   createdAt: string;
   updatedAt: string;
@@ -42,6 +43,7 @@ export interface StarredEntry {
 export interface LastEditingPosition {
   chapterId: string;
   cursorPosition: number;
+  scrollTop?: number;
 }
 export interface WritingStats {
   chineseChars: number;
